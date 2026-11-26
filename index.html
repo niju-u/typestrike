@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="theme-color" content="#05030f" />
+  <title>Type Strike — Pixel Space Typing Shooter</title>
+  <meta name="description" content="A retro pixel-art space shooter where you destroy enemies by typing words. Five sectors, five bosses, power-ups and an evolving starship." />
+
+  <!-- Icons + installable web app -->
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="icon" href="icons/favicon-16.png" sizes="16x16" type="image/png" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="manifest" href="site.webmanifest" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Type Strike" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css?v=5" />
+</head>
+<body>
+  <div id="app" class="app" data-stage="1">
+
+    <!-- ===== CSS starfield (visible behind menus; canvas draws over it in-game) ===== -->
+    <div class="starfield" aria-hidden="true">
+      <div class="stars stars-far"></div>
+      <div class="stars stars-mid"></div>
+      <div class="stars stars-near"></div>
+      <div class="nebula"></div>
+    </div>
+
+    <!-- ===== Game canvas (background + battlefield) ===== -->
+    <canvas id="game-canvas" class="game-canvas" aria-label="Game battlefield"></canvas>
+    <div class="crt" aria-hidden="true"></div>
+    <div class="warning-lights" id="warning-lights" aria-hidden="true"></div>
+
+    <!-- Hidden input so mobile devices open their keyboard -->
+    <input id="type-input" class="type-input" type="text"
+           autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+           aria-label="Type the target word" />
+
+    <!-- ===== In-game HUD ===== -->
+    <div id="hud" class="hud hidden">
+      <div class="hud-top">
+        <div class="hud-block hud-left">
+          <div class="hud-row"><span class="hud-label">SCORE</span><span class="hud-value c-cyan" id="hud-score">0</span></div>
+          <div class="hud-row"><span class="hud-label">HI</span><span class="hud-value c-orange" id="hud-high">0</span></div>
+        </div>
+
+        <div class="hud-block hud-center">
+          <div class="hud-level">
+            <span class="hud-sector" id="hud-sector">SECTOR 1 · OUTER SPACE</span>
+            <span class="hud-lvl">LEVEL <b id="hud-level">1</b></span>
+          </div>
+          <div class="progress" id="level-progress-wrap">
+            <div class="progress-fill" id="level-progress" style="width:0%"></div>
+            <span class="progress-text" id="level-progress-text">0 / 10</span>
+          </div>
+          <div class="boss-incoming hidden" id="boss-indicator">⚠ BOSS NEXT LEVEL</div>
+        </div>
+
+        <div class="hud-block hud-right">
+          <button class="icon-btn" id="btn-sound" title="Toggle sound" aria-label="Toggle sound" tabindex="-1">
+            <span class="ico-sound-on">♪</span><span class="ico-sound-off">✕</span>
+          </button>
+          <button class="icon-btn" id="btn-pause" title="Pause (Tab)" aria-label="Pause" tabindex="-1">Ⅱ</button>
+        </div>
+      </div>
+
+      <!-- Boss health bar -->
+      <div class="boss-bar hidden" id="boss-bar">
+        <div class="boss-bar-head">
+          <span class="boss-name" id="boss-name">XYRAX THE DEVOURER</span>
+          <span class="boss-phase" id="boss-phase">PHASE 1</span>
+        </div>
+        <div class="boss-bar-track">
+          <div class="boss-bar-fill" id="boss-bar-fill" style="width:100%"></div>
+          <div class="boss-bar-ticks"></div>
+        </div>
+      </div>
+
+      <div class="hud-side hud-stats">
+        <div class="stat"><span class="hud-label">WPM</span><span class="hud-value c-cyan" id="hud-wpm">0</span></div>
+        <div class="stat"><span class="hud-label">ACC</span><span class="hud-value c-purple" id="hud-acc">100%</span></div>
+        <div class="stat"><span class="hud-label">SHIPS</span><span class="hud-value c-orange" id="hud-enemies">0</span></div>
+        <div class="stat"><span class="hud-label">ROCKS</span><span class="hud-value c-blue" id="hud-asteroids">0</span></div>
+      </div>
+
+      <div class="hud-side hud-power" id="hud-power">
+        <div class="pw-head">
+          <span class="hud-label">SHIP</span>
+          <span class="pw-tier" id="hud-tier">MK I SCOUT</span>
+        </div>
+        <div class="pw-head">
+          <span class="hud-label">WEAPON</span>
+          <span class="pw-weapon" id="hud-weapon">SINGLE</span>
+        </div>
+        <ul class="pw-list" id="pw-list"></ul>
+      </div>
+
+      <div class="toast hidden" id="toast">
+        <div class="toast-title" id="toast-title">WEAPON UPGRADED!</div>
+        <div class="toast-sub" id="toast-sub">DOUBLE SHOT</div>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="hull">
+          <span class="hud-label">HULL</span>
+          <div class="health" id="hud-health" aria-label="Health">
+            <span class="heart full"></span><span class="heart full"></span><span class="heart full"></span>
+            <span class="heart full"></span><span class="heart full"></span>
+          </div>
+        </div>
+        <div class="typing-box" id="typing-box">
+          <span class="typed" id="typed-text"></span><span class="caret">_</span>
+        </div>
+        <div class="hint">ESC CLEAR · TAB PAUSE</div>
+      </div>
+    </div>
+
+    <!-- ===== Banners (level start, boss warning, etc.) ===== -->
+    <div class="banner hidden" id="banner">
+      <div class="banner-sub" id="banner-sub">SECTOR 1</div>
+      <div class="banner-title" id="banner-title">LEVEL 1</div>
+      <div class="banner-note" id="banner-note">DESTROY 10 TARGETS</div>
+    </div>
+
+    <div class="boss-warning hidden" id="boss-warning">
+      <div class="bw-stripe"></div>
+      <div class="bw-text">WARNING!</div>
+      <div class="bw-sub">INCOMING BOSS!</div>
+      <div class="bw-name" id="bw-name">XYRAX THE DEVOURER</div>
+      <div class="bw-stripe"></div>
+    </div>
+
+    <!-- ===== START SCREEN ===== -->
+    <section class="screen screen-start active" id="screen-start">
+      <div class="menu-planet" aria-hidden="true"><div class="planet-ring"></div></div>
+      <div class="demo-rock" aria-hidden="true"><span class="demo-word"><i>ty</i>pe</span><div class="rock"></div></div>
+      <div class="demo-rock demo-rock-2" aria-hidden="true"><span class="demo-word">fire</span><div class="rock rock-sm"></div></div>
+      <div class="title-wrap">
+        <div class="title-kicker">— A RETRO TYPING SHOOTER —</div>
+        <h1 class="game-title">
+          <span class="t1">TYPE</span>
+          <span class="t2">STRIKE</span>
+        </h1>
+        <div class="title-ship" aria-hidden="true">
+          <div class="pixel-ship"></div>
+          <div class="title-flame"></div>
+          <div class="title-flame title-flame-l"></div>
+          <div class="title-flame title-flame-r"></div>
+        </div>
+      </div>
+
+      <div class="menu">
+        <button class="btn btn-primary" id="btn-continue">▶ CONTINUE <small id="continue-level">LV 1</small></button>
+        <button class="btn" id="btn-new">NEW GAME</button>
+        <button class="btn" id="btn-map">GALAXY MAP</button>
+        <button class="btn" id="btn-howto">HOW TO PLAY</button>
+      </div>
+
+      <div class="start-footer">
+        <div class="hiscore">HIGH SCORE <span class="c-orange" id="start-high">0</span></div>
+        <div class="press-key blink">PRESS ENTER TO START</div>
+        <label class="toggle">
+          <input type="checkbox" id="toggle-sound" checked />
+          <span class="toggle-box"></span> SOUND
+        </label>
+      </div>
+    </section>
+
+    <!-- ===== HOW TO PLAY ===== -->
+    <section class="screen screen-howto" id="screen-howto">
+      <div class="panel panel-wide">
+        <h2 class="panel-title">HOW TO PLAY</h2>
+        <div class="howto-grid">
+          <div class="howto-item">
+            <div class="howto-ico c-cyan">⌨</div>
+            <p><b>TYPE</b> the word on any enemy or asteroid. The first letter locks on to a target.</p>
+          </div>
+          <div class="howto-item">
+            <div class="howto-ico c-orange">🚀</div>
+            <p>Complete the word to <b>FIRE A ROCKET</b>. Tough targets need several words.</p>
+          </div>
+          <div class="howto-item">
+            <div class="howto-ico c-purple">⎋</div>
+            <p><b>ESC</b> drops your lock so you can switch targets. Wrong keys don't fire — but hurt accuracy.</p>
+          </div>
+          <div class="howto-item">
+            <div class="howto-ico c-pink">♥</div>
+            <p>Anything reaching the bottom, or enemy fire, <b>costs health</b>. Lose all hearts and it's over.</p>
+          </div>
+          <div class="howto-item">
+            <div class="howto-ico c-blue">◈</div>
+            <p>Clear each level's target count. Every <b>5TH LEVEL</b> is a boss guarding the next sector.</p>
+          </div>
+          <div class="howto-item">
+            <div class="howto-ico c-green">★</div>
+            <p>Type a glowing <b>CAPSULE</b>'s word for a temporary power-up. Beat bosses to <b>EVOLVE</b> your ship for good.</p>
+          </div>
+        </div>
+        <div class="legend">
+          <span class="key">TAB</span> PAUSE
+          <span class="key">ESC</span> CLEAR WORD
+          <span class="key">⌫</span> UNDO LETTER
+        </div>
+        <button class="btn btn-primary" data-back>BACK</button>
+      </div>
+    </section>
+
+    <!-- ===== GALAXY MAP / LEVEL SELECT ===== -->
+    <section class="screen screen-map" id="screen-map">
+      <div class="panel panel-wide panel-map">
+        <h2 class="panel-title">GALAXY MAP</h2>
+        <p class="panel-sub">Choose any unlocked level. Bosses guard every sector gate.</p>
+
+        <div class="hangar">
+          <canvas id="hangar-canvas" width="10" height="10"></canvas>
+          <div class="hangar-info">
+            <div class="hud-label">YOUR SHIP</div>
+            <div class="hangar-name" id="hangar-name">MK I SCOUT</div>
+            <div class="hangar-pips" id="hangar-pips"></div>
+            <div class="hangar-tip" id="hangar-tip">Defeat XYRAX to evolve</div>
+          </div>
+        </div>
+
+        <div class="galaxy-route" id="galaxy-route" aria-hidden="true">
+          <div class="route-line"><div class="route-fill" id="route-fill" style="width:25%"></div></div>
+          <div class="planet-node" data-sector="1"><div class="planet p1"></div><span>01</span></div>
+          <div class="planet-node" data-sector="2"><div class="planet p2"></div><span>02</span></div>
+          <div class="planet-node" data-sector="3"><div class="planet p3"></div><span>03</span></div>
+          <div class="planet-node" data-sector="4"><div class="planet p4"></div><span>04</span></div>
+          <div class="planet-node" data-sector="5"><div class="planet p5"></div><span>05</span></div>
+        </div>
+
+        <ol class="sectors" id="sector-list">
+          <li class="sector" data-sector="1">
+            <div class="sector-num">01</div>
+            <div class="sector-info">
+              <div class="sector-name">OUTER SPACE</div>
+              <div class="sector-desc">LV 1–5 · LEARN THE BASICS</div>
+              <div class="levels"></div>
+            </div>
+            <div class="sector-boss"><span class="boss-tag">BOSS</span><span class="boss-tag-name">XYRAX</span></div>
+          </li>
+          <li class="sector" data-sector="2">
+            <div class="sector-num">02</div>
+            <div class="sector-info">
+              <div class="sector-name">METEOR ZONE</div>
+              <div class="sector-desc">LV 6–10 · FASTER THREATS</div>
+              <div class="levels"></div>
+            </div>
+            <div class="sector-boss"><span class="boss-tag">BOSS</span><span class="boss-tag-name">GRAVLOK</span></div>
+          </li>
+          <li class="sector" data-sector="3">
+            <div class="sector-num">03</div>
+            <div class="sector-info">
+              <div class="sector-name">ALIEN TERRITORY</div>
+              <div class="sector-desc">LV 11–15 · ADVANCED ENEMIES</div>
+              <div class="levels"></div>
+            </div>
+            <div class="sector-boss"><span class="boss-tag">BOSS</span><span class="boss-tag-name">QUEEN ZYTH</span></div>
+          </li>
+          <li class="sector" data-sector="4">
+            <div class="sector-num">04</div>
+            <div class="sector-info">
+              <div class="sector-name">DARK NEBULA</div>
+              <div class="sector-desc">LV 16–20 · ELITE CHALLENGES</div>
+              <div class="levels"></div>
+            </div>
+            <div class="sector-boss"><span class="boss-tag">BOSS</span><span class="boss-tag-name">UMBRAX</span></div>
+          </li>
+          <li class="sector" data-sector="5">
+            <div class="sector-num">05</div>
+            <div class="sector-info">
+              <div class="sector-name">GALACTIC CORE</div>
+              <div class="sector-desc">LV 21–25 · ULTIMATE DIFFICULTY</div>
+              <div class="levels"></div>
+            </div>
+            <div class="sector-boss"><span class="boss-tag">BOSS</span><span class="boss-tag-name">OMEGA CORE</span></div>
+          </li>
+        </ol>
+
+        <div class="map-footer">
+          <span class="legend-dot done"></span> CLEARED
+          <span class="legend-dot open"></span> UNLOCKED
+          <span class="legend-dot locked"></span> LOCKED
+        </div>
+        <button class="btn" data-back>BACK</button>
+      </div>
+    </section>
+
+    <!-- ===== PAUSE ===== -->
+    <section class="screen screen-overlay" id="screen-pause">
+      <div class="panel">
+        <h2 class="panel-title blink-slow">PAUSED</h2>
+        <div class="menu">
+          <button class="btn btn-primary" id="btn-resume">RESUME</button>
+          <button class="btn" id="btn-restart">RESTART LEVEL</button>
+          <button class="btn" id="btn-pause-menu">MAIN MENU</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== LEVEL COMPLETE / BOSS VICTORY ===== -->
+    <section class="screen screen-overlay" id="screen-victory">
+      <div class="panel">
+        <div class="panel-kicker c-green" id="victory-kicker">LEVEL CLEARED</div>
+        <h2 class="panel-title" id="victory-title">LEVEL 1 COMPLETE</h2>
+        <div class="stats-grid">
+          <div class="stat-card"><span>SCORE</span><b class="c-cyan" id="v-score">0</b></div>
+          <div class="stat-card"><span>WPM</span><b class="c-orange" id="v-wpm">0</b></div>
+          <div class="stat-card"><span>ACCURACY</span><b class="c-purple" id="v-acc">100%</b></div>
+          <div class="stat-card"><span>BONUS</span><b class="c-green" id="v-bonus">+0</b></div>
+        </div>
+        <div class="unlock-note hidden" id="unlock-note">★ NEW SECTOR UNLOCKED ★</div>
+        <div class="evolve-note hidden" id="evolve-note">
+          <canvas id="evolve-canvas" width="10" height="10"></canvas>
+          <div>
+            <div class="evolve-kicker">SHIP EVOLUTION!</div>
+            <div class="evolve-name" id="evolve-name">MK II STRIKER</div>
+          </div>
+        </div>
+        <div class="menu">
+          <button class="btn btn-primary" id="btn-next">NEXT LEVEL ▶</button>
+          <button class="btn" id="btn-victory-menu">MAIN MENU</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== GAME OVER ===== -->
+    <section class="screen screen-overlay" id="screen-gameover">
+      <div class="panel panel-danger">
+        <h2 class="panel-title gameover-title">GAME OVER</h2>
+        <div class="panel-sub" id="go-reached">REACHED LEVEL 1 · OUTER SPACE</div>
+        <div class="new-record hidden" id="go-record">NEW HIGH SCORE!</div>
+        <div class="stats-grid stats-grid-5">
+          <div class="stat-card stat-wide"><span>FINAL SCORE</span><b class="c-cyan" id="go-score">0</b></div>
+          <div class="stat-card"><span>BEST WPM</span><b class="c-orange" id="go-wpm">0</b></div>
+          <div class="stat-card"><span>ACCURACY</span><b class="c-purple" id="go-acc">100%</b></div>
+          <div class="stat-card"><span>SHIPS</span><b class="c-pink" id="go-enemies">0</b></div>
+          <div class="stat-card"><span>ASTEROIDS</span><b class="c-blue" id="go-asteroids">0</b></div>
+        </div>
+        <div class="menu">
+          <button class="btn btn-primary" id="btn-again">PLAY AGAIN</button>
+          <button class="btn" id="btn-go-menu">MAIN MENU</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== SECTOR TRANSITION ===== -->
+    <section class="screen screen-transition" id="screen-transition">
+      <div class="warp-lines" aria-hidden="true"></div>
+      <div class="transition-content">
+        <div class="tr-kicker">ENTERING</div>
+        <div class="tr-sector" id="tr-sector">SECTOR 2</div>
+        <div class="tr-name" id="tr-name">METEOR ZONE</div>
+        <div class="tr-desc" id="tr-desc">Dense asteroid fields. Faster hostiles.</div>
+      </div>
+    </section>
+
+    <!-- Orientation hint for small landscape-less phones -->
+    <div class="rotate-hint" aria-hidden="true">Tip: tap the battlefield to open your keyboard</div>
+  </div>
+
+  <!-- Scripts (added in the next step) -->
+  <script src="js/words.js?v=5"></script>
+  <script src="js/audio.js?v=5"></script>
+  <script src="js/sprites.js?v=5"></script>
+  <script src="js/levels.js?v=5"></script>
+  <script src="js/game.js?v=5"></script>
+  <script src="js/ui.js?v=5"></script>
+  <script src="js/main.js?v=5"></script>
+</body>
+</html>
