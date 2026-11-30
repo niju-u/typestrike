@@ -282,7 +282,7 @@ button { font-family: inherit; }
   display: none;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   gap: clamp(16px, 3vh, 36px);
   padding: 24px;
   overflow-y: auto;
@@ -1208,6 +1208,77 @@ button { font-family: inherit; }
   .screen-start { gap: 10px; padding: 12px; }
   .title-ship { display: none; }
   .menu { gap: 12px; }
+}
+
+/* Compact HUD: little height left because the phone keyboard is open.
+   One top row, one thin stats/power-up strip, hearts + typing box below. */
+.app.compact .hud-top { grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; padding: 4px; }
+.app.compact .hud-left, .app.compact .hud-center { padding: 5px 6px; }
+.app.compact .hud-block { gap: 4px; }
+.app.compact .hud-center { grid-column: auto; grid-row: auto; min-width: 0; width: auto; }
+.app.compact .hud-row { gap: 6px; }
+.app.compact .hud-value { font-size: 8px; }
+.app.compact .hud-label { font-size: 6px; min-width: 0; }
+.app.compact .hud-level { gap: 0; }
+.app.compact .hud-lvl { font-size: 9px; }
+.app.compact .hud-sector, .app.compact .boss-incoming, .app.compact .hint { display: none; }
+.app.compact .progress { height: 9px; }
+.app.compact .progress-text { font-size: 6px; }
+.app.compact .hud-right { flex-direction: row; gap: 8px; padding: 2px; }
+.app.compact .icon-btn { width: 28px; height: 28px; font-size: 11px; }
+.app.compact .hud-side {
+  position: absolute;
+  top: 44px;
+  bottom: auto;
+  transform: none;
+  padding: 0;
+  min-height: 0;
+  background: none;
+  box-shadow: none;
+  flex-direction: row;
+}
+.app.compact .hud-side::before { display: none; }
+.app.compact .hud-stats { left: 6px; gap: 8px; }
+.app.compact .stat { flex-direction: row; align-items: baseline; gap: 3px; }
+.app.compact .hud-power { left: auto; right: 6px; width: auto; }
+.app.compact .hud-power .pw-head { display: none; }
+.app.compact .pw-list { flex-direction: row; flex-wrap: nowrap; margin: 0; gap: 5px; }
+.app.compact .pw-list:empty::before { content: none; }
+.app.compact .pw-item { display: block; width: 22px; }
+.app.compact .pw-icon { width: 22px; height: 11px; font-size: 6px; }
+.app.compact .pw-name { display: none; }
+.app.compact .pw-bar { display: block; height: 2px; margin-top: 2px; }
+.app.compact .boss-bar { top: 64px; gap: 4px; }
+.app.compact .boss-bar-track { height: 8px; }
+.app.compact .boss-name, .app.compact .boss-phase { font-size: 7px; }
+.app.compact .hud-bottom {
+  grid-template-columns: auto minmax(0, 1fr);
+  justify-items: stretch;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+}
+.app.compact .hull { padding: 6px; }
+.app.compact .hull .hud-label { display: none; }
+.app.compact .health { gap: 0; }
+.app.compact .heart { width: 16px; transform: scale(0.6); transform-origin: left center; }
+.app.compact .typing-box { min-width: 0; padding: 9px 6px; font-size: 12px; letter-spacing: 1px; }
+.app.compact .banner { top: 30%; }
+.app.compact .banner-sub, .app.compact .banner-note { margin: 6px 0; }
+.app.compact .boss-warning { padding: 6px 0; gap: 8px; }
+.app.tiny .hud-side { display: none; }
+.app.tiny .boss-bar { top: 42px; }
+.app.tiny .boss-bar-head { display: none; }
+
+/* Keyboard closed on a touch device: say how to open it */
+@media (pointer: coarse) {
+  .app.playing:not(.kb-focus) .typing-box .caret { display: none; }
+  .app.playing:not(.kb-focus) .typing-box::after {
+    content: "TAP TO TYPE";
+    font-size: 9px;
+    color: var(--orange);
+    animation: blink 1s steps(1) infinite;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -40,6 +40,7 @@
   function startRun(level) {
     Audio.unlock();
     UI.hideScreens();
+    focusInput(); // iOS only opens the keyboard from inside the tap itself
     const go = () => {
       UI.setPlaying(true);
       game.newRun(level, UI.Save.data.tier);
@@ -53,6 +54,7 @@
   function nextLevel() {
     const level = game.level + 1;
     UI.hideScreens();
+    focusInput();
     const go = () => {
       UI.setPlaying(true);
       game.startLevel(level);
@@ -158,7 +160,7 @@
   const input = $('type-input');
   function focusInput() {
     // only steal focus on touch devices, desktop uses window keydown
-    if (matchMedia('(pointer: coarse)').matches) input.focus({ preventScroll: true });
+    if (UI.isTouch()) input.focus({ preventScroll: true });
   }
   input.addEventListener('input', () => {
     const v = input.value;
@@ -166,8 +168,13 @@
     if (!inGame()) return;
     for (const ch of v) if (/[a-z]/i.test(ch)) game.handleChar(ch);
   });
-  $('game-canvas').addEventListener('pointerdown', () => { if (inGame()) input.focus({ preventScroll: true }); });
-  $('hud').addEventListener('pointerdown', (e) => { if (inGame() && !e.target.closest('button')) input.focus({ preventScroll: true }); });
+  // taps must not move focus away from the input, or the keyboard closes again
+  $('app').addEventListener('mousedown', (e) => { if (UI.isTouch() && inGame()) e.preventDefault(); });
+  $('app').addEventListener('click', (e) => {
+    if (UI.isTouch() && inGame() && !e.target.closest('button')) input.focus({ preventScroll: true });
+  });
+  input.addEventListener('focus', () => $('app').classList.add('kb-focus'));
+  input.addEventListener('blur', () => $('app').classList.remove('kb-focus'));
 
   /* ---------- auto-pause ---------- */
   window.addEventListener('blur', () => { if (inGame()) pause(); });
@@ -184,6 +191,12 @@
     clearTimeout(areaTimer);
     areaTimer = setTimeout(() => game.updateArea(), 120);
   });
+
+  if (window.visualViewport) {
+    const fit = () => game.resize();
+    window.visualViewport.addEventListener('resize', fit);
+    window.visualViewport.addEventListener('scroll', fit);
+  }
 
   // make sure the pixel font is ready before canvas text is measured
   if (document.fonts && document.fonts.load) {

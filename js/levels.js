@@ -39,13 +39,11 @@
     () => ({ scout: 1, fighter: 2, saucer: 3, heavy: 3, elite: 4 }),
   ];
 
-  const WORDS = [
-    { min: 3, max: 4, hard: 0 },
-    { min: 4, max: 6, hard: 0 },
-    { min: 4, max: 7, hard: 1 },
-    { min: 5, max: 8, hard: 1 },
-    { min: 5, max: 9, hard: 2 },
-  ];
+  /* Average word length: grows on every single level, from 3 letters at
+     level 1 to about 8.5 at level 25, then more slowly in the endless loops. */
+  function wordLength(level) {
+    return level <= 25 ? 3 + (level - 1) * 0.23 : Math.min(10, 8.52 + (level - 25) * 0.06);
+  }
 
   /**
    * Bosses. phases[]: hp (damage units), attack interval (s) and the
@@ -136,16 +134,20 @@
     const i = (level - 1) % LEVELS_PER_STAGE; // 0..3 normal, 4 = boss
     const d = Math.min(s, 6) + loop * 0.5;  // effective difficulty step
 
-    const words = s < WORDS.length ? WORDS[s] : { min: 6, max: 10, hard: 3 };
-    const fallTime = Math.max(8, 17 - d * 1.4 - i * 0.35); // seconds to cross the field
+    const len = wordLength(level);
+    const words = { len, max: Math.ceil(len + 1.6), hard: level > 10 };
+    // long words take longer to type, so ease the pace past 6 letters
+    const ease = 1 + Math.max(0, wordLength(level) - 6) * 0.12;
+    const fallTime = ease * Math.max(8, 17 - d * 1.4 - i * 0.35); // seconds to cross the field
     return {
       level, stage: s, theme, loop, indexInStage: i,
       boss: isBoss(level),
       bossIndex: theme,
+      bossPace: 1.3, // stretches the gap between boss attacks
       bossHpMul: 1 + s * 0.05 + loop * 0.3,
       stageInfo: STAGES[theme],
       targets: Math.min(26, 8 + s * 2 + i * 2),
-      spawnEvery: Math.max(1.0, 2.7 - d * 0.25 - i * 0.1),
+      spawnEvery: ease * Math.max(1.0, 2.7 - d * 0.25 - i * 0.1),
       maxAlive: Math.min(8, 3 + Math.floor(d * 0.6) + (i >= 2 ? 1 : 0)),
       fallTime,
       rockShare: theme === 1 ? 0.6 : 0.33,

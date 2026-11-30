@@ -61,6 +61,8 @@
     show(id) {
       document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
       current = id;
+      // menus need the whole screen: close the phone keyboard
+      if (id !== 'screen-transition') $('type-input').blur();
     },
     hideScreens() {
       document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'));
@@ -71,6 +73,7 @@
     setPlaying(on) {
       app.classList.toggle('playing', on);
       $('hud').classList.toggle('hidden', !on);
+      this.syncViewport();
       if (!on) { $('banner').classList.add('hidden'); $('toast').classList.add('hidden'); }
       lastHealth = null;
     },
@@ -79,16 +82,41 @@
 
     setMuted(m) { app.classList.toggle('muted', m); $('toggle-sound').checked = !m; },
 
+    /** Fit .app to the part of the screen that is really visible. Phone
+        keyboards shrink the visual viewport, not always the window. */
+    isTouch() { return matchMedia('(pointer: coarse)').matches; }, // phones/tablets, never a PC
+
+    syncViewport() {
+      const vv = window.visualViewport;
+      const use = this.isTouch() && vv && Math.abs(vv.scale - 1) < 0.02; // ignore pinch zoom
+      const w = window.innerWidth;
+      const h = Math.round(use ? vv.height : window.innerHeight);
+      app.style.top = (use ? Math.max(0, Math.round(vv.offsetTop)) : 0) + 'px';
+      app.style.bottom = 'auto';
+      app.style.height = h + 'px';
+      const touch = this.isTouch();
+      app.classList.toggle('compact', touch && h < 560);
+      app.classList.toggle('tiny', touch && h < 260);
+      return { w, h };
+    },
+
     /** Rectangle the battlefield may use, excluding HUD panels. */
     playArea() {
-      const W = window.innerWidth, H = window.innerHeight;
+      const W = app.clientWidth, H = app.clientHeight;
+      const compact = app.classList.contains('compact');
       const hud = $('hud');
       if (hud.classList.contains('hidden')) return { left: 16, right: W - 16, top: 130, bottom: H - 110 };
-      const r = (id) => $(id).getBoundingClientRect();
+      // measure relative to .app, which may be offset while a keyboard is open
+      const o = app.getBoundingClientRect();
+      const rel = (b) => ({ left: b.left - o.left, right: b.right - o.left, top: b.top - o.top, bottom: b.bottom - o.top });
+      const r = (id) => rel($(id).getBoundingClientRect());
+      if (compact) {
+        return { left: 8, right: W - 8, top: r('level-progress-wrap').bottom + (H < 260 ? 12 : 34), bottom: r('typing-box').top - 8, compact };
+      }
       const top = r('level-progress-wrap').bottom + 24;
       let bottom = r('typing-box').top - 12;
       let left = 16, right = W - 16;
-      const side = document.querySelector('.hud-stats').getBoundingClientRect();
+      const side = rel(document.querySelector('.hud-stats').getBoundingClientRect());
       if (W > 820) {
         left = side.right + 14;
         right = r('hud-power').left - 14;
@@ -206,7 +234,7 @@
 
     bossBarBottom() {
       const bar = $('boss-bar');
-      return bar.classList.contains('hidden') ? 0 : bar.getBoundingClientRect().bottom;
+      return bar.classList.contains('hidden') ? 0 : bar.getBoundingClientRect().bottom - app.getBoundingClientRect().top;
     },
 
     bossBar(show, name, phase, phases, pct, hit) {

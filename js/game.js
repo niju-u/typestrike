@@ -50,8 +50,9 @@
     /* ======================= setup ======================= */
     resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      this.W = window.innerWidth;
-      this.H = window.innerHeight;
+      const view = this.ui.syncViewport(); // visible area, excluding a soft keyboard
+      this.W = view.w;
+      this.H = view.h;
       this.canvas.width = Math.round(this.W * dpr);
       this.canvas.height = Math.round(this.H * dpr);
       this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -64,15 +65,47 @@
     }
 
     updateArea() {
+      const old = this.area && { ...this.area, shipX: this.shipX, shipY: this.shipY };
       const a = this.ui.playArea ? this.ui.playArea() : null;
       this.area = a || { left: 16, right: this.W - 16, top: 120, bottom: this.H - 110 };
-      if (this.area.bottom - this.area.top < 200) this.area.top = Math.max(60, this.area.bottom - 260);
+      if (this.area.compact) this.area.top = Math.min(this.area.top, this.area.bottom - 90);
+      else if (this.area.bottom - this.area.top < 200) this.area.top = Math.max(60, this.area.bottom - 260);
       const maxLen = this.cfg ? this.cfg.words.max + 2 : 8;
       const laneW = Math.max(110, this.charW * (maxLen + 2));
       this.laneCount = Math.max(2, Math.floor((this.area.right - this.area.left) / laneW));
       this.laneW = (this.area.right - this.area.left) / this.laneCount;
       this.shipX = (this.area.left + this.area.right) / 2;
       this.shipY = this.area.bottom - 34;
+      if (old) this.remapTargets(old);
+    }
+
+    /** Keep everything in proportion when the battlefield is resized mid-level
+        (keyboard opening, rotation), so nothing lands on the ship for free. */
+    remapTargets(old) {
+      const a = this.area;
+      const line = this.shipY - 6, oldLine = old.shipY - 6;
+      const kx = (a.right - a.left) / Math.max(1, old.right - old.left);
+      const ky = (line - a.top) / Math.max(1, oldLine - old.top);
+      if (kx === 1 && ky === 1 && a.top === old.top && a.left === old.left) return;
+      const mx = (x) => a.left + (x - old.left) * kx;
+      const my = (y) => a.top + (y - old.top) * ky;
+      for (const t of this.targets) {
+        t.x = mx(t.x);
+        t.baseX = mx(t.baseX);
+        if (t.kind === 'boss') {
+          t.cx = mx(t.cx);
+          const atHome = t.y >= t.homeY - 30;
+          t.homeY = Math.max(a.top, this.ui.bossBarBottom()) + 16 + t.h / 2;
+          t.y = atHome ? t.homeY : my(t.y);
+          continue;
+        }
+        t.y = Math.min(my(t.y), line - t.h / 2 - 4);
+        t.vx *= kx;
+        t.vy *= ky;
+        if (t.amp) t.amp = Math.min(t.amp, this.laneW * 0.22);
+        if (t.lane != null) t.lane = clamp(Math.floor((t.baseX - a.left) / this.laneW), 0, this.laneCount - 1);
+      }
+      for (const r of this.rockets) { r.x = mx(r.x); r.y = my(r.y); }
     }
 
     laneX(i) { return this.area.left + this.laneW * (i + 0.5); }
@@ -226,18 +259,13 @@
 
     wordFor(kind, adj, except) {
       const w = this.cfg.words;
-      let min = w.min, max = w.max;
-      if (kind === 'missile') { min = this.cfg.missileWords.min; max = this.cfg.missileWords.max; }
-      else if (kind === 'powerup') { min = Math.max(3, w.min); max = Math.max(min, w.min + 2); }
-      else if (kind === 'boss') {
-        const p = this.boss ? this.boss.phaseIdx : 0;
-        min = Math.min(8, w.min + 1 + p); max = Math.min(10, Math.max(min, w.max + p));
-      } else {
-        // scale within the sector's range by archetype
-        if (adj < 0) max = Math.max(min, Math.ceil((min + max) / 2));
-        if (adj > 0) min = Math.min(max, Math.floor((min + max) / 2) + 1);
-      }
-      return Words.pick(min, max, this.usedLetters(except), kind === 'missile' ? 0 : w.hard);
+      const spread = Math.min(0.8, (w.len - 3) * 0.4); // variety around the level's average
+      let len = w.len + rand(-spread, spread);
+      if (kind === 'missile') len = rand(this.cfg.missileWords.min, this.cfg.missileWords.max);
+      else if (kind === 'powerup') len = Math.max(3, w.len - 0.5);
+      else if (kind === 'boss') len = Math.min(11, w.len + 0.4 + (this.boss ? this.boss.phaseIdx : 0) * 0.35);
+      else len = Math.max(3, len + adj * 0.8);
+      return Words.pick(len, this.usedLetters(except), kind !== 'missile' && w.hard);
     }
 
     /* ======================= weapons ======================= */
@@ -578,7 +606,7 @@
       b.attackT -= dt;
       if (b.attackT <= 0) {
         const ph = b.def.phases[b.phaseIdx];
-        b.attackT = ph.every * rand(0.85, 1.15);
+        b.attackT = ph.every * this.cfg.bossPace * rand(0.85, 1.15);
         const kind = ph.attacks[b.attackIdx++ % ph.attacks.length];
         const threats = this.targets.filter((t) => !t.dead && t.kind !== 'boss' && t.kind !== 'powerup').length;
         if (threats < 4 + Math.min(3, this.cfg.stage)) this.bossAttack(kind);
@@ -606,7 +634,7 @@
         }
         case 'summon':
         case 'swarm': {
-          const n = kind === 'swarm' ? 4 : 2 + (p >= 2 ? 1 : 0);
+          const n = kind === 'swarm' ? 3 : 2 + (p >= 2 ? 1 : 0);
           for (let i = 0; i < n; i++) {
             const side = i % 2 === 0 ? -1 : 1;
             const x = clamp(b.x + side * (b.w / 2 + 20 + Math.floor(i / 2) * 50), this.area.left + 30, this.area.right - 30);
