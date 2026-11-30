@@ -108,7 +108,7 @@
       if (hud.classList.contains('hidden')) return { left: 16, right: W - 16, top: 130, bottom: H - 110 };
       // measure relative to .app, which may be offset while a keyboard is open
       const o = app.getBoundingClientRect();
-      const rel = (b) => ({ left: b.left - o.left, right: b.right - o.left, top: b.top - o.top, bottom: b.bottom - o.top });
+      const rel = (b) => ({ left: Math.round(b.left - o.left), right: Math.round(b.right - o.left), top: Math.round(b.top - o.top), bottom: Math.round(b.bottom - o.top) });
       const r = (id) => rel($(id).getBoundingClientRect());
       if (compact) {
         return { left: 8, right: W - 8, top: r('level-progress-wrap').bottom + (H < 260 ? 12 : 34), bottom: r('typing-box').top - 8, compact };
@@ -193,9 +193,7 @@
       this._errT = setTimeout(() => box.classList.remove('error'), 260);
     },
 
-    damage() {
-      restartAnim(app, 'shake');
-    },
+    damage() {}, // the hearts animate in hud(); the canvas does its own shake
 
     banner(sub, title, note) {
       const b = $('banner');
@@ -229,6 +227,7 @@
       if (on) {
         $('bw-name').textContent = name || '';
         restartAnim(app, 'shake-hard');
+        setTimeout(() => app.classList.remove('shake-hard'), 700);
       }
     },
 

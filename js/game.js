@@ -48,9 +48,16 @@
     }
 
     /* ======================= setup ======================= */
-    resize() {
+    /** Round to a whole device pixel (finer than a CSS pixel on sharp screens). */
+    snap(v) { return Math.round(v * this.dpr) / this.dpr; }
+
+    resize(force) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const view = this.ui.syncViewport(); // visible area, excluding a soft keyboard
+      if (!view.w || !view.h) return;
+      // resizing a canvas wipes it, so never do it for a no-op event
+      if (force !== true && view.w === this.W && view.h === this.H && dpr === this.dpr) return;
+      this.dpr = dpr;
       this.W = view.w;
       this.H = view.h;
       this.canvas.width = Math.round(this.W * dpr);
@@ -92,8 +99,10 @@
       for (const t of this.targets) {
         t.x = mx(t.x);
         t.baseX = mx(t.baseX);
+        if (t.slideX != null) t.slideX = mx(t.slideX);
         if (t.kind === 'boss') {
           t.cx = mx(t.cx);
+          t.glide = mx(t.glide);
           const atHome = t.y >= t.homeY - 30;
           t.homeY = Math.max(a.top, this.ui.bossBarBottom()) + 16 + t.h / 2;
           t.y = atHome ? t.homeY : my(t.y);
@@ -462,7 +471,7 @@
     baseEntity(kind, x, y) {
       return {
         id: nextId++, kind, x, y, baseX: x, vx: 0, vy: 0, t: rand(0, 10), typed: 0, pending: 0,
-        flash: 0, dead: false, lane: null, countable: false, invuln: 0,
+        age: 0, bank: 0, amp: 0, freq: 1, slideX: null, flash: 0, dead: false, lane: null, countable: false, invuln: 0,
       };
     }
 
@@ -476,7 +485,7 @@
       e.hp = e.maxHp = def.hp;
       e.vy = this.baseSpeed() * def.speed * rand(0.92, 1.08);
       e.move = def.move;
-      e.amp = Math.min(this.laneW * 0.22, 40);
+      e.amp = Math.min(this.laneW * 0.22, def.move === 'straight' ? 9 : 40);
       e.freq = rand(1.2, 2.0);
       e.points = def.points;
       e.wordAdj = def.wordAdj;
@@ -495,7 +504,10 @@
       r.hp = r.maxHp = def.hp;
       r.vy = this.baseSpeed() * def.speed * rand(0.9, 1.15) * (this.cfg.theme === 1 ? 1.1 : 1);
       r.rot = rand(0, TAU);
-      r.spin = rand(-1.2, 1.2);
+      r.spin = rand(0.25, 1.1) * (Math.random() < 0.5 ? -1 : 1) * (7 / def.r); // big rocks tumble slowly
+      r.amp = rand(2, 7);
+      r.freq = rand(0.5, 0.9);
+      r.popIn = !!fragment;
       r.points = def.points;
       r.wordAdj = def.wordAdj;
       r.move = 'straight';
@@ -508,10 +520,9 @@
       m.sprite = Sprites.missile(this.U);
       m.w = m.sprite.width; m.h = m.sprite.height;
       m.hp = m.maxHp = 1;
-      const sp = this.baseSpeed() * 1.35;
-      const dx = this.shipX - x, dy = this.shipY - y;
-      const d = Math.hypot(dx, dy) || 1;
-      m.vx = (dx / d) * sp; m.vy = (dy / d) * sp;
+      m.vx = rand(-0.4, 0.4) * this.baseSpeed();
+      m.vy = 0.5 * this.baseSpeed();
+      m.popIn = true;
       m.move = 'direct';
       m.points = 25;
       m.word = this.wordFor('missile');
@@ -563,6 +574,8 @@
       const barBottom = this.ui.bossBarBottom ? this.ui.bossBarBottom() : this.area.top;
       b.homeY = Math.max(this.area.top, barBottom) + 16 + b.h / 2;
       b.cx = b.x;
+      b.vx = b.vy = b.sway = b.ramp = b.pace = b.blink = 0;
+      b.glide = b.x;
       b.attackT = 3;
       b.attackIdx = 0;
       b.word = null;
@@ -581,21 +594,13 @@
     updateBoss(dt) {
       const b = this.boss;
       if (!b || b.dead) return;
-      if (this.phase === 'bossEnter') {
-        b.y += (b.homeY - b.y) * Math.min(1, dt * 1.6);
-        if (Math.abs(b.y - b.homeY) < 2) {
-          b.y = b.homeY;
-          this.phase = 'bossFight';
-          b.word = this.wordFor('boss', 0, b);
-        }
-        return;
+      b.blink = Math.max(0, b.blink - dt);
+      this.moveBoss(b, dt);
+      if (this.phase === 'bossEnter' && b.homeY - b.y < 6) {
+        this.phase = 'bossFight';
+        b.word = this.wordFor('boss', 0, b);
       }
       if (this.phase !== 'bossFight') return;
-      const range = Math.max(0, (this.area.right - this.area.left) / 2 - b.w / 2 - 10);
-      b.cx = clamp(b.cx, this.area.left + b.w / 2, this.area.right - b.w / 2);
-      const spd = b.def.speed / Math.max(range, 1);
-      b.x = b.cx + Math.sin(b.t * spd * (1 + b.phaseIdx * 0.25)) * Math.min(range, 160 + b.phaseIdx * 40);
-      b.y = b.homeY + Math.sin(b.t * 1.3) * 6;
 
       if (b.invuln > 0) {
         b.invuln -= dt;
@@ -611,6 +616,30 @@
         const threats = this.targets.filter((t) => !t.dead && t.kind !== 'boss' && t.kind !== 'powerup').length;
         if (threats < 4 + Math.min(3, this.cfg.stage)) this.bossAttack(kind);
       }
+    }
+
+    /** The boss follows a moving goal on a damped spring. Phase changes, dashes
+        and resizes only move the goal, so its path never jumps. */
+    moveBoss(b, dt) {
+      const a = this.area;
+      const mid = (a.left + a.right) / 2;
+      const half = Math.max(0, (a.right - a.left) / 2 - b.w / 2 - 10);
+      const fighting = this.phase === 'bossFight';
+      const reach = Math.min(half, 160 + b.phaseIdx * 40);
+      const pace = (b.def.speed / Math.max(half, 1)) * (1 + b.phaseIdx * 0.25);
+      b.ramp += ((fighting ? 1 : 0) - b.ramp) * Math.min(1, dt * 1.2);
+      b.pace += (pace - b.pace) * Math.min(1, dt * 1.5);
+      b.sway += b.pace * b.ramp * dt; // accumulated, so a new pace continues smoothly
+      b.glide += (clamp(b.cx, mid - half, mid + half) - b.glide) * Math.min(1, dt * 1.8); // dashes ease off
+      let gx = fighting ? b.glide + Math.sin(b.sway) * reach : b.x;
+      gx = clamp(gx, mid - half, mid + half);
+      const gy = b.homeY + (Math.sin(b.t * 1.3) * 6 + Math.sin(b.sway * 2) * 5) * b.ramp;
+      const k = fighting ? 2.6 : 2;
+      b.vx += ((gx - b.x) * k * k - b.vx * 2 * k) * dt;
+      b.vy += ((gy - b.y) * k * k - b.vy * 2 * k) * dt;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.bank += (clamp(b.vx / 900, -0.14, 0.14) - b.bank) * Math.min(1, dt * 5);
     }
 
     bossAttack(kind) {
@@ -640,9 +669,13 @@
             const x = clamp(b.x + side * (b.w / 2 + 20 + Math.floor(i / 2) * 50), this.area.left + 30, this.area.right - 30);
             const e = this.makeEnemy(kind === 'swarm' ? 'scout' : (Math.random() < 0.5 ? 'scout' : 'fighter'), x, by);
             e.vy *= 0.8;
-            e.amp = 20;
+            e.amp = 14;
+            // fly out from the boss to its place in the formation
+            e.slideX = x;
+            e.x = e.baseX = b.x + (x - b.x) * 0.35;
+            e.popIn = true;
             this.targets.push(e);
-            this.burst(x, by, ['#ffffff', Sprites.bossPalette(this.cfg.bossIndex)[1]], 12, 120);
+            this.burst(e.x, by, ['#ffffff', Sprites.bossPalette(this.cfg.bossIndex)[1]], 12, 120);
           }
           break;
         }
@@ -660,10 +693,9 @@
         }
         case 'teleport': {
           // visual flicker only: the boss stays targetable so typing progress is kept
-          b.blink = 0.5;
+          b.blink = 1;
           this.burst(b.x, b.y, ['#ffffff', '#b05cff'], 30, 220);
           b.cx = rand(this.area.left + b.w / 2, this.area.right - b.w / 2);
-          b.t = rand(0, 10);
           later(0.55, () => { if (!b.dead) this.targets.push(this.makeMissile(b.x, by)); });
           break;
         }
@@ -864,7 +896,7 @@
         this.particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(0.5, 1), max: 1, color: colors[0], size: rocky ? 3 : 2, drag: 0.96 });
       }
       this.ring(x, y, rocky ? colors[2] || '#ffffff' : '#ffe066', 40 * scale);
-      this.shake = Math.max(this.shake, 3 * scale);
+      this.shake = Math.max(this.shake, 1.6 * scale);
     }
 
     ring(x, y, color, max) { this.rings.push({ x, y, r: 4, max, life: 0.45, color }); }
@@ -877,8 +909,11 @@
 
     /* ======================= main loop ======================= */
     frame(now) {
-      const dt = Math.min(0.05, (now - this.last) / 1000);
+      // even out frame-time jitter so steady motion looks steady
+      const raw = clamp((now - this.last) / 1000, 0, 0.05);
       this.last = now;
+      this.dt = this.dt ? this.dt + (raw - this.dt) * 0.3 : raw;
+      const dt = this.dt;
       if (!this.paused && this.phase !== 'idle') this.update(dt);
       this.draw(now / 1000);
       requestAnimationFrame((t) => this.frame(t));
@@ -887,7 +922,7 @@
     update(dt) {
       this.clock += dt;
       if (this.phase !== 'done' && this.phase !== 'over') this.lv.time += dt;
-      this.shake = Math.max(0, this.shake - dt * 30);
+      this.shake = this.shake < 0.15 ? 0 : this.shake * Math.exp(-dt * 5);
       this.flash = Math.max(0, this.flash - dt * 2);
       this.hurt = Math.max(0, this.hurt - dt);
       this.morph = Math.max(0, this.morph - dt);
@@ -973,17 +1008,8 @@
         t.t += dt;
         t.flash = Math.max(0, t.flash - dt);
         if (t.kind === 'boss') continue;
-        t.y += t.vy * dt;
-        if (t.move === 'direct') {
-          t.x += t.vx * dt;
-        } else {
-          t.baseX += t.vx * dt;
-          if (t.move === 'sine') t.x = t.baseX + Math.sin(t.t * t.freq) * t.amp;
-          else if (t.move === 'zigzag') t.x = t.baseX + (Math.abs(((t.t * t.freq * 0.5) % 2) - 1) * 2 - 1) * t.amp;
-          else t.x = t.baseX;
-        }
-        t.x = clamp(t.x, this.area.left + t.w / 2, this.area.right - t.w / 2);
-        if (t.kind === 'rock') t.rot += t.spin * dt;
+        t.age += dt;
+        this.moveTarget(t, dt);
 
         if (t.shoots && t.y > this.area.top && t.y < this.area.top + (bottom - this.area.top) * 0.55 && this.phase === 'play') {
           t.shotT -= dt;
@@ -1011,6 +1037,41 @@
       }
       // compact
       if (this.targets.length > 40 || Math.random() < 0.05) this.targets = this.targets.filter((t) => !t.dead || t === this.boss);
+    }
+
+    moveTarget(t, dt) {
+      if (t.kind === 'missile') {
+        // leaves the launcher gently, then curves in on the ship
+        const sp = this.baseSpeed() * 1.35 * (0.5 + 0.5 * Math.min(1, t.age / 0.6));
+        const dx = this.shipX - t.x, dy = this.shipY - t.y, d = Math.hypot(dx, dy) || 1;
+        const turn = Math.min(1, dt * 2.6);
+        t.vx += ((dx / d) * sp - t.vx) * turn;
+        t.vy += ((dy / d) * sp - t.vy) * turn;
+        t.x += t.vx * dt;
+        t.y += t.vy * dt;
+        return;
+      }
+      t.y += t.vy * dt;
+      t.vx *= Math.exp(-dt * 1.2); // fragments lose their sideways push
+      t.baseX += t.vx * dt;
+      if (t.slideX != null) t.baseX += (t.slideX - t.baseX) * Math.min(1, dt * 2.2 * Math.min(1, t.age * 2));
+      // sway fades in, so nothing snaps sideways as it appears
+      const r = Math.min(1, t.age / 1.6), ease = r * r * (3 - 2 * r);
+      const p = t.t * t.freq;
+      let s = Math.sin(p);
+      if (t.move === 'zigzag') s = Math.sin(p * 1.4) - Math.sin(p * 4.2) / 9; // zigzag with rounded corners
+      else if (t.move === 'straight') s = Math.sin(p) * 0.7 + Math.sin(p * 0.53 + 1) * 0.3;
+      // edges push back softly instead of acting as a wall
+      const m = t.w / 2 + t.amp;
+      const lo = this.area.left + m, hi = this.area.right - m;
+      if (hi > lo) {
+        if (t.baseX < lo) t.baseX += (lo - t.baseX) * Math.min(1, dt * 1.5);
+        else if (t.baseX > hi) t.baseX += (hi - t.baseX) * Math.min(1, dt * 1.5);
+      }
+      const x0 = t.x;
+      t.x = t.baseX + s * t.amp * ease;
+      if (t.kind === 'rock') t.rot += t.spin * dt;
+      else t.bank += (clamp((t.x - x0) / Math.max(dt, 0.001) / 260, -0.3, 0.3) - t.bank) * Math.min(1, dt * 6);
     }
 
     updateRockets(dt) {
@@ -1061,7 +1122,7 @@
         p.x += p.vx * dt;
         p.y += p.vy * dt;
       }
-      if (this.particles.length > 1400) this.particles.splice(0, this.particles.length - 1400);
+      if (this.particles.length > 700) this.particles.splice(0, this.particles.length - 700);
       for (let i = this.rings.length - 1; i >= 0; i--) {
         const r = this.rings[i];
         r.life -= dt;
@@ -1151,7 +1212,11 @@
       if (this.phase === 'idle' || !this.cfg) return;
 
       g.save();
-      if (this.shake > 0.3) g.translate(rand(-this.shake, this.shake) * 0.6, rand(-this.shake, this.shake) * 0.6);
+      if (this.shake > 0.3) {
+        // smooth wobble rather than random noise, which reads as flicker
+        const s = Math.min(this.shake, 14) * 0.5;
+        g.translate((Math.sin(time * 41) + Math.sin(time * 67)) * 0.5 * s, (Math.sin(time * 47 + 1) + Math.sin(time * 59)) * 0.5 * s);
+      }
 
       this.drawBackdrop(g, time);
       for (const t of this.targets) if (!t.dead && t.kind !== 'boss') this.drawTarget(g, t, time);
@@ -1208,25 +1273,26 @@
     drawTarget(g, t, time) {
       if (t.kind === 'powerup') return this.drawPowerup(g, t, time);
       const img = t.flash > 0 && t.white ? t.white : t.sprite;
-      if (t.kind === 'rock') {
-        g.save();
-        g.translate(Math.round(t.x), Math.round(t.y));
-        g.rotate(Math.round(t.rot / (Math.PI / 8)) * (Math.PI / 8)); // stepped rotation keeps it pixel-y
+      // sub-pixel position and free rotation: slow objects glide instead of ticking
+      const pop = t.popIn ? Math.min(1, 0.25 + t.age / 0.4) : 1;
+      g.save();
+      g.imageSmoothingEnabled = true;
+      g.translate(t.x, t.y);
+      g.rotate(t.kind === 'rock' ? t.rot : t.kind === 'missile' ? Math.atan2(t.vy, t.vx) - Math.PI / 2 : t.bank);
+      if (pop < 1) g.scale(pop, pop);
+      if (t.kind === 'enemy') {
+        g.fillStyle = Math.sin(time * 30 + t.id) > 0 ? '#ff9a3c' : '#ffe066'; // engine glow
+        g.fillRect(-this.U / 2, -t.h / 2 - this.U * 2, this.U, this.U * 2);
+      }
+      g.drawImage(img, -t.w / 2, -t.h / 2);
+      if (t.kind === 'rock' && t.flash > 0) {
+        g.globalCompositeOperation = 'lighter';
+        g.globalAlpha = 0.6;
         g.drawImage(img, -t.w / 2, -t.h / 2);
-        if (t.flash > 0) { g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.6; g.drawImage(img, -t.w / 2, -t.h / 2); }
-        g.restore();
-      } else if (t.kind === 'missile') {
-        g.save();
-        g.translate(Math.round(t.x), Math.round(t.y));
-        g.rotate(Math.atan2(t.vy, t.vx) - Math.PI / 2);
-        g.drawImage(img, -t.w / 2, -t.h / 2);
-        g.restore();
-        if (Math.random() < 0.6) this.particles.push({ x: t.x - t.vx * 0.02, y: t.y - t.vy * 0.02, vx: 0, vy: 0, life: 0.25, max: 0.25, color: '#ff3b4f', size: 1 });
-      } else {
-        g.drawImage(img, Math.round(t.x - t.w / 2), Math.round(t.y - t.h / 2));
-        // engine glow
-        g.fillStyle = Math.sin(time * 30 + t.id) > 0 ? '#ff9a3c' : '#ffe066';
-        g.fillRect(Math.round(t.x - this.U / 2), Math.round(t.y - t.h / 2 - this.U * 2), this.U, this.U * 2);
+      }
+      g.restore();
+      if (t.kind === 'missile' && !this.paused && Math.random() < 0.6) {
+        this.particles.push({ x: t.x - t.vx * 0.02, y: t.y - t.vy * 0.02, vx: 0, vy: 0, life: 0.25, max: 0.25, color: '#ff3b4f', size: 1 });
       }
       // multi-hit health pips
       if (t.maxHp > 2 && t.hp > 0) {
@@ -1234,7 +1300,7 @@
         const pw = 6, gap = 2, total = n * pw + (n - 1) * gap;
         for (let i = 0; i < n; i++) {
           g.fillStyle = i < left ? '#5dff8a' : '#2d2257';
-          g.fillRect(Math.round(t.x - total / 2 + i * (pw + gap)), Math.round(t.y - t.h / 2 - 8), pw, 3);
+          g.fillRect(this.snap(t.x - total / 2) + i * (pw + gap), this.snap(t.y - t.h / 2 - 8), pw, 3);
         }
       }
       if (t === this.lock) this.drawReticle(g, t, time, '#3ef2ff');
@@ -1243,7 +1309,7 @@
     drawPowerup(g, p, time) {
       const r = p.def.rarity;
       const u = this.U;
-      const x = Math.round(p.x), y = Math.round(p.y);
+      const x = this.snap(p.x), y = this.snap(p.y);
       const w = p.w, h = p.h;
       const glow = r === 3 ? `hsl(${(time * 240) % 360},100%,65%)` : L.RARITY[r].glow;
       // glow halo
@@ -1286,8 +1352,8 @@
 
     drawReticle(g, t, time, color) {
       const pad = 6 + Math.sin(time * 10) * 2;
-      const x0 = Math.round(t.x - t.w / 2 - pad), x1 = Math.round(t.x + t.w / 2 + pad);
-      const y0 = Math.round(t.y - t.h / 2 - pad), y1 = Math.round(t.y + t.h / 2 + pad);
+      const x0 = this.snap(t.x - t.w / 2 - pad), x1 = this.snap(t.x + t.w / 2 + pad);
+      const y0 = this.snap(t.y - t.h / 2 - pad), y1 = this.snap(t.y + t.h / 2 + pad);
       const L2 = 6;
       g.fillStyle = color;
       for (const [cx, cy, sx, sy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]]) {
@@ -1297,11 +1363,10 @@
     }
 
     drawBoss(g, b, time) {
-      if (b.blink > 0) b.blink -= 1 / 60;
-      const flick = (b.invuln > 0 || b.blink > 0) && Math.floor(time * 20) % 2 === 0;
+      const flick = b.invuln > 0 && Math.floor(time * 20) % 2 === 0;
       if (b.dying) {
         g.save();
-        g.translate(rand(-3, 3), rand(-3, 3));
+        g.translate(Math.sin(time * 61) * 2.5, Math.sin(time * 73 + 1) * 2.5);
       }
       const img = b.flash > 0 || flick ? b.white : b.sprite;
       // shadowy aura
@@ -1314,11 +1379,24 @@
       g.fillStyle = ag;
       g.fillRect(b.x - b.w, b.y - b.w, b.w * 2, b.w * 2);
       g.restore();
-      g.drawImage(img, Math.round(b.x - b.w / 2), Math.round(b.y - b.h / 2));
+      // after-images trail a dash
+      if (b.blink > 0) {
+        for (const k of [0.16, 0.08]) {
+          g.globalAlpha = 0.35 * Math.min(1, b.blink * 2);
+          g.drawImage(b.sprite, b.x - b.vx * k - b.w / 2, b.y - b.vy * k - b.h / 2);
+        }
+        g.globalAlpha = 1;
+      }
+      g.save();
+      g.imageSmoothingEnabled = true;
+      g.translate(b.x, b.y);
+      g.rotate(b.bank);
+      g.drawImage(img, -b.w / 2, -b.h / 2);
       // pulsing core / engine lights
       g.fillStyle = Math.sin(time * 12) > 0 ? pal[6] : '#ffffff';
       const u = this.U * 2;
-      g.fillRect(Math.round(b.x - u), Math.round(b.y + b.h / 2 - u), u * 2, u);
+      g.fillRect(-u, b.h / 2 - u, u * 2, u);
+      g.restore();
       if (b.dying) g.restore();
       if (b === this.lock) this.drawReticle(g, b, time, '#ffe066');
     }
@@ -1327,7 +1405,8 @@
       for (const r of this.rockets) {
         const img = Sprites.rocket(r.big ? this.U : Math.max(2, this.U - 1), r.big);
         g.save();
-        g.translate(Math.round(r.x), Math.round(r.y));
+        g.imageSmoothingEnabled = true;
+        g.translate(r.x, r.y);
         g.rotate(Math.atan2(r.vy, r.vx) + Math.PI / 2);
         g.drawImage(img, -img.width / 2, -img.height / 2);
         g.restore();
@@ -1375,7 +1454,8 @@
       const scale = 1 + Math.sin(m * Math.PI) * 0.18;
 
       g.save();
-      g.translate(Math.round(this.shipX), Math.round(this.shipY + bob));
+      g.imageSmoothingEnabled = true;
+      g.translate(this.shipX, this.shipY + bob);
       g.rotate(this.aim);
       g.scale(scale, scale);
 
@@ -1550,10 +1630,10 @@
         const h = fp * scale + 10;
         let y = t.kind === 'boss' ? t.y + t.h / 2 + 10 : t.y + t.h / 2 + 6;
         let x = clamp(t.x - w / 2, 4, this.W - w - 4);
-        items.push({ t, x, y, w, h, scale });
+        items.push({ t, x, y, y0: y, w, h, scale });
       }
-      // locked target drawn last (on top) and labels nudged apart vertically
-      items.sort((a, b) => (a.t === this.lock) - (b.t === this.lock) || a.y - b.y);
+      // labels are nudged apart vertically; the nudge glides instead of popping
+      items.sort((a, b) => a.y - b.y || a.t.id - b.t.id);
       const placed = [];
       for (const it of items) {
         for (let pass = 0; pass < 4; pass++) {
@@ -1568,6 +1648,15 @@
         }
         placed.push(it);
       }
+      const glide = Math.min(1, (this.dt || 0.016) * 10);
+      for (const it of placed) {
+        const want = it.y - it.y0;
+        const t = it.t;
+        t.labelDy = t.labelDy == null ? want : t.labelDy + (want - t.labelDy) * glide;
+        it.x = this.snap(it.x);
+        it.y = this.snap(it.y0 + t.labelDy);
+      }
+      placed.sort((a, b) => (a.t === this.lock) - (b.t === this.lock)); // locked word on top
       for (const it of placed) {
         const t = it.t;
         const locked = t === this.lock;
@@ -1577,19 +1666,19 @@
         else if (t.kind === 'boss') border = '#ffe066';
         if (locked) border = '#3ef2ff';
         g.fillStyle = locked ? 'rgba(4,30,40,0.92)' : 'rgba(6,4,20,0.85)';
-        g.fillRect(Math.round(it.x), Math.round(it.y), Math.round(it.w), Math.round(it.h));
+        g.fillRect(it.x, it.y, Math.round(it.w), Math.round(it.h));
         g.fillStyle = border;
         const bw = locked ? 2 : 1;
-        g.fillRect(Math.round(it.x), Math.round(it.y), Math.round(it.w), bw);
-        g.fillRect(Math.round(it.x), Math.round(it.y + it.h - bw), Math.round(it.w), bw);
-        g.fillRect(Math.round(it.x), Math.round(it.y), bw, Math.round(it.h));
-        g.fillRect(Math.round(it.x + it.w - bw), Math.round(it.y), bw, Math.round(it.h));
+        g.fillRect(it.x, it.y, Math.round(it.w), bw);
+        g.fillRect(it.x, it.y + Math.round(it.h) - bw, Math.round(it.w), bw);
+        g.fillRect(it.x, it.y, bw, Math.round(it.h));
+        g.fillRect(it.x + Math.round(it.w) - bw, it.y, bw, Math.round(it.h));
         if (it.scale !== 1) g.font = `${Math.round(fp * it.scale)}px ${FONT}`;
         const ccw = cw * it.scale;
         for (let i = 0; i < t.word.length; i++) {
           g.fillStyle = i < t.typed ? '#ff9a3c' : (t.kind === 'missile' ? '#ffb3bd' : '#ffffff');
           if (i === t.typed && locked) g.fillStyle = Math.floor(time * 6) % 2 ? '#3ef2ff' : '#ffffff';
-          g.fillText(t.word[i], Math.round(it.x + 6 + i * ccw), Math.round(it.y + it.h / 2 + 1));
+          g.fillText(t.word[i], it.x + Math.round(6 + i * ccw), it.y + Math.round(it.h / 2 + 1));
         }
         if (it.scale !== 1) g.font = `${fp}px ${FONT}`;
       }

@@ -200,7 +200,7 @@
 
   // make sure the pixel font is ready before canvas text is measured
   if (document.fonts && document.fonts.load) {
-    document.fonts.load('12px "Press Start 2P"').then(() => game.resize()).catch(() => {});
+    document.fonts.load('12px "Press Start 2P"').then(() => game.resize(true)).catch(() => {});
   }
 
   // debug handle for testing in the console
