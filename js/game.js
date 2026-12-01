@@ -201,7 +201,7 @@
 
     /* ======================= typing ======================= */
     targetable(t) {
-      return !t.dead && t.word && !t.invuln && t.hp - t.pending > 0.001 && t.y > this.area.top - 6 && t.y < this.H;
+      return !t.dead && t.word && !t.invuln && t.hp - t.pending > 0.001 && t.y < this.H;
     }
 
     handleChar(ch) {
@@ -578,9 +578,9 @@
       b.glide = b.x;
       b.attackT = 3;
       b.attackIdx = 0;
-      b.word = null;
       b.points = 5000;
       this.boss = b;
+      b.word = this.wordFor('boss', 0, b); // shown while it flies in
       this.targets.push(b);
     }
 
@@ -598,7 +598,7 @@
       this.moveBoss(b, dt);
       if (this.phase === 'bossEnter' && b.homeY - b.y < 6) {
         this.phase = 'bossFight';
-        b.word = this.wordFor('boss', 0, b);
+        if (!b.word && !b.invuln) b.word = this.wordFor('boss', 0, b);
       }
       if (this.phase !== 'bossFight') return;
 
@@ -1621,14 +1621,16 @@
       g.textAlign = 'left';
       const cw = this.charW;
       const items = [];
+      // words show from the moment a target spawns, kept clear of the HUD above
+      const top = Math.max(4, this.area.top - 20, this.boss ? this.ui.bossBarBottom() + 8 : 0);
       for (const t of this.targets) {
         if (t.dead || !t.word || t.invuln || t.hp - t.pending <= 0.001) continue;
-        if (t.y < this.area.top - 6) continue; // label appears exactly when it becomes typeable
         const big = t.kind === 'boss';
         const scale = big ? 1.25 : 1;
         const w = t.word.length * cw * scale + 12;
         const h = fp * scale + 10;
         let y = t.kind === 'boss' ? t.y + t.h / 2 + 10 : t.y + t.h / 2 + 6;
+        y = Math.max(y, top);
         let x = clamp(t.x - w / 2, 4, this.W - w - 4);
         items.push({ t, x, y, y0: y, w, h, scale });
       }
